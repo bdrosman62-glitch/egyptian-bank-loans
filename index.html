@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>دليل البنوك المصرية — قروض وفروع</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<style>
+:root{--red:#c8102e;--yellow:#ffde00;--bg:#fffaf0}
+body{font-family:Tahoma, Arial, sans-serif;margin:0;background:var(--bg);color:#111}
+header{background:linear-gradient(90deg,var(--red),var(--yellow));padding:16px;text-align:center}
+h1{margin:0;font-size:20px}
+#top{display:flex;justify-content:center;padding:12px;gap:10px;flex-wrap:wrap}
+#searchInput,#filterSelect{padding:8px;border-radius:8px;border:0;max-width:420px;width:46%}
+main{padding:12px}
+.banks-container{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.bank-card{width:280px;background:#fff;border:2px solid var(--red);border-radius:10px;padding:12px;text-align:right;box-shadow:0 6px 18px rgba(0,0,0,0.06)}
+.bank-card h3{margin:6px 0;font-size:17px}
+.meta{font-size:13px;color:#333;margin:6px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+button, .btn {background:var(--red);color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+button.secondary, .btn.secondary{background:#ffcc00;color:#000}
+.loan-area{max-width:1100px;margin:10px auto;display:none}
+.loan-card{background:#fff;border:1px solid #eee;border-radius:8px;padding:12px;margin:10px 0;text-align:right}
+.loan-card h4{margin:6px 0}
+.back-btn{display:inline-block;margin:12px 0;background:#333;color:#fff;padding:8px 14px;border-radius:8px;cursor:pointer}
+#map{width:100%;height:480px;margin-top:12px;border-radius:8px;display:none}
+.note{font-size:13px;color:#444;text-align:center;margin-top:8px}
+@media (max-width:700px){.bank-card{width:92%}#searchInput,#filterSelect{width:92%}}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>دليل البنوك المصرية — القروض والفروع</h1>
+  <div id="top">
+    <input id="searchInput" placeholder="ابحث عن بنك أو نوع قرض (مثال: قرض شخصي)..." />
+    <select id="filterSelect"><option value="">فلتر: كل أنواع القروض</option><option value="قرض شخصي">قرض شخصي</option><option value="التمويل العقاري">التمويل العقاري</option><option value="قرض السيارة">قرض السيارة</option><option value="قرض السلع المعمرة">قرض السلع المعمرة</option><option value="قرض تمويل سكوتر">قرض تمويل سكوتر</option><option value="القروض التجارية للأفراد">القروض التجارية للأفراد</option></select>
+  </div>
+</header>
+
+<main>
+  <div id="banksContainer" class="banks-container"></div>
+
+  <div id="loanArea" class="loan-area"></div>
+
+  <div id="map"></div>
+
+  <p class="note">الخريطة تعمل بواسطة OpenStreetMap عبر مكتبة Leaflet (بدون مفتاح). تأكد من تفعيل مشاركة الموقع في المتصفح لاستخدام "أقرب فرع لي".</p>
+</main>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+/* ===== بيانات 15 بنك مع كل أنواع القروض ومعلومات الفروع (قيم نموذجية) ===== */
+const banks = [
+  {
+    name:"البنك الأهلي المصري",
+    website:"https://www.nbe.com.eg",
+    phone:"19623",
+    branches:[
+      {name:"فرع التحرير - القاهرة", lat:30.0444, lng:31.2357},
+      {name:"فرع مدينة نصر", lat:30.0677, lng:31.3301}
+    ],
+    loans: makeLoans({
+      personal:{max:"7,000,000 ج", duration:"حتى 6 سنوات", interest:"من 12% - 18%", fees:"مصاريف إدارية 1-3%", insurance:"تأمين على الحياة اختياري", repayOthers:"نعم (حسب البنك)", waiveAccountOpening:"ممكن بعروض محددة", docs:["بطاقة رقم قومي سارية","إثبات دخل","كشف حساب 6 أشهر"]},
+      mortgage:{max:"3,000,000 ج", duration:"حتى 20 سنة", interest:"من 9% - 13%", fees:"مصاريف إدارية متغيرة", insurance:"تأمين عقاري مطلوب", repayOthers:"نعم أحياناً", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","عقد ملكية","كشف حساب 6 أشهر"]},
+      car:{max:"1,500,000 ج", duration:"حتى 7 سنوات", interest:"من 10% - 16%", fees:"مصاريف ملف", insurance:"تأمين شامل/جزئي", repayOthers:"نعم", waiveAccountOpening:"نعم أحياناً", docs:["بطاقة رقم قومي","عرض سعر","عقد تأمين"]},
+      durables:{max:"200,000 ج", duration:"حتى 5 سنوات", interest:"من 14% - 20%", fees:"رسوم إدارية", insurance:"لا غالباً", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","عرض سعر","فاتورة شراء"]},
+      scooter:{max:"50,000 ج", duration:"حتى 3 سنوات", interest:"من 16% - 22%", fees:"رسوم إدارية", insurance:"حسب النوع", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","عقد شراء"]},
+      business:{max:"3,000,000 ج", duration:"حتى 10 سنوات", interest:"حسب المخاطرة", fees:"1-3% إدارية", insurance:"حسب العقد", repayOthers:"نعم", waiveAccountOpening:"عرض خاص أحياناً", docs:["سجل تجاري","تقارير مالية","كشف حساب 6 أشهر"]}
+    })
+  },
+
+  {
+    name:"بنك مصر",
+    website:"https://www.banquemisr.com",
+    phone:"19888",
+    branches:[
+      {name:"فرع وسط البلد", lat:30.0626, lng:31.2497},
+      {name:"فرع المعادي", lat:29.9620, lng:31.2769}
+    ],
+    loans: makeLoans({
+      personal:{max:"7,000,000 ج", duration:"حتى 6 سنوات", interest:"من 12% - 18%", fees:"مصاريف 1-3%", insurance:"تأمين اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","إثبات دخل","كشف حساب 6 أشهر"]},
+      mortgage:{max:"2,500,000 ج", duration:"حتى 20 سنة", interest:"من 9% - 13%", fees:"مصاريف ملف", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["عقد ملكية","بطاقة رقم قومي","كشف حساب 6 أشهر"]},
+      car:{max:"600,000 ج", duration:"حتى 7 سنوات", interest:"من 11% - 16%", fees:"رسوم إدارية", insurance:"حسب البنك", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"120,000 ج", duration:"حتى 5 سنوات", interest:"من 14% - 20%", fees:"رسوم", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      scooter:{max:"40,000 ج", duration:"حتى 3 سنوات", interest:"من 16% - 22%", fees:"قليلة", insurance:"حسب الحالة", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","عرض سعر"]},
+      business:{max:"2,500,000 ج", duration:"حتى 10 سنوات", interest:"تعاون تجاري", fees:"حسب الاتفاق", insurance:"حسب الطلب", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","تقارير مالية","كشف حساب 6 أشهر"]}
+    })
+  },
+
+  {
+    name:"البنك التجاري الدولي (CIB)",
+    website:"https://www.cibeg.com",
+    phone:"19666",
+    branches:[
+      {name:"فرع الزمالك", lat:30.0667, lng:31.2243},
+      {name:"فرع التجمع الخامس", lat:30.0480, lng:31.4930}
+    ],
+    loans: makeLoans({
+      personal:{max:"2,000,000 ج", duration:"حتى 6 سنوات", interest:"من 10% - 16%", fees:"رسوم ملف", insurance:"تأمين اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["مفردات مرتب","كشف حساب 6 أشهر","بطاقة رقم قومي"]},
+      mortgage:{max:"3,000,000 ج", duration:"حتى 20 سنة", interest:"منافس", fees:"يختلف", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"حسب العرض", docs:["عقد ملكية","كشف حساب 6 أشهر"]},
+      car:{max:"1,200,000 ج", duration:"حتى 6 سنوات", interest:"محدد", fees:"رسوم إدارية", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"150,000 ج", duration:"حتى 4 سنوات", interest:"قابل للتفاوض", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      scooter:{max:"50,000 ج", duration:"حتى 3 سنوات", interest:"16%-22%", fees:"قليلة", insurance:"حسب الشروط", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","عقد شراء"]},
+      business:{max:"3,500,000 ج", duration:"حتى 8-10 سنوات", interest:"حسب المشروع", fees:"متغيرة", insurance:"حسب المشروع", repayOthers:"نعم", waiveAccountOpening:"عروض", docs:["سجل تجاري","قوائم مالية","كشف حساب 6 أشهر"]}
+    })
+  },
+
+  {
+    name:"بنك القاهرة",
+    website:"https://www.bcairo.com",
+    phone:"16211",
+    branches:[
+      {name:"فرع وسط البلد", lat:30.0506, lng:31.2436},
+      {name:"فرع المهندسين", lat:30.0490, lng:31.2017}
+    ],
+    loans: makeLoans({
+      personal:{max:"2,000,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"رسوم ملف", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"2,500,000 ج", duration:"حتى 20 سنة", interest:"تقديري", fees:"حسب الطلب", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","بطاقة رقم قومي"]},
+      car:{max:"800,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"120,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر","فاتورة"]},
+      scooter:{max:"40,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب النوع", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"2,000,000 ج", duration:"حتى 7 سنوات", interest:"حسب الحالة", fees:"1-3%", insurance:"حسب العقد", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","كشف حساب 6 أشهر"]}
+    })
+  },
+
+  {
+    name:"بنك الإسكندرية",
+    website:"https://www.alexbank.com",
+    phone:"19033",
+    branches:[
+      {name:"فرع سيدي جابر - إسكندرية", lat:31.2000, lng:29.9150},
+      {name:"فرع وسط البلد - القاهرة", lat:30.041, lng:31.236}
+    ],
+    loans: makeLoans({
+      personal:{max:"1,500,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"رسوم", insurance:"لا غالباً", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","كشف حساب"]},
+      mortgage:{max:"2,000,000 ج", duration:"حتى 18 سنة", interest:"تقديري", fees:"متغيرة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","بطاقة رقم قومي"]},
+      car:{max:"600,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      durables:{max:"100,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر","فاتورة"]},
+      scooter:{max:"30,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"1,800,000 ج", duration:"حتى 7 سنوات", interest:"حسب الحالة", fees:"متغيرة", insurance:"حسب المشروع", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+
+  {
+    name:"بنك قطر الوطني الأهلي (QNB)",
+    website:"https://www.qnbalahli.com",
+    phone:"19777",
+    branches:[
+      {name:"فرع وسط البلد", lat:30.0626, lng:31.2497},
+      {name:"فرع المهندسين", lat:30.0490, lng:31.2017}
+    ],
+    loans: makeLoans({
+      personal:{max:"2,000,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"رسوم ملف", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"3,000,000 ج", duration:"حتى 20 سنة", interest:"منافس", fees:"متغيرة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"عروض", docs:["عقد ملكية","كشف حساب"]},
+      car:{max:"1,200,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"120,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"40,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"3,000,000 ج", duration:"حتى 10 سنوات", interest:"حسب التقييم", fees:"متغيرة", insurance:"حسب العقد", repayOthers:"نعم", waiveAccountOpening:"عروض", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+
+  {
+    name:"بنك أبوظبي الأول مصر",
+    website:"https://www.fabmisr.com.eg",
+    phone:"16671",
+    branches:[
+      {name:"فرع الزمالك", lat:30.0667, lng:31.2243},
+      {name:"فرع التجمع الخامس", lat:30.0480, lng:31.4930}
+    ],
+    loans: makeLoans({
+      personal:{max:"1,000,000 ج", duration:"حتى 7 سنوات", interest:"تقديري", fees:"قليلة", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"1,500,000 ج", duration:"حتى 15 سنة", interest:"تقديري", fees:"متغيرة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","كشف حساب"]},
+      car:{max:"800,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"80,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"30,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"2,000,000 ج", duration:"حتى 8 سنوات", interest:"حسب التقييم", fees:"متغيرة", insurance:"حسب المشروع", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  }
+];
+
+/* الجزء الثاني (7 بنوك) يضاف هنا لاحقاً في المتغير نفسه -- سندمجها بعد تعريف الأولي */
+banks.push(
+  {
+    name:"بنك HSBC مصر",
+    website:"https://www.hsbc.com.eg",
+    phone:"19007",
+    branches:[{name:"فرع وسط البلد",lat:30.0626,lng:31.2497},{name:"فرع مصر الجديدة",lat:30.0711,lng:31.3145}],
+    loans: makeLoans({
+      personal:{max:"3,000,000 ج", duration:"حتى 7 سنوات", interest:"تقديري", fees:"رسوم ملف", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","خطاب تحويل دخل"]},
+      mortgage:{max:"2,500,000 ج", duration:"حتى 20 سنة", interest:"تقديري", fees:"متغيرة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","كشف حساب 6 أشهر"]},
+      car:{max:"1,000,000 ج", duration:"حتى 7 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"150,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر","فاتورة"]},
+      scooter:{max:"50,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"3,000,000 ج", duration:"حتى 10 سنوات", interest:"حسب التقييم", fees:"متغيرة", insurance:"حسب المشروع", repayOthers:"نعم", waiveAccountOpening:"عروض", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+  {
+    name:"البنك العربي الأفريقي الدولي",
+    website:"https://www.aaiib.com",
+    phone:"19555",
+    branches:[{name:"فرع وسط البلد",lat:30.0626,lng:31.2497},{name:"فرع المهندسين",lat:30.0490,lng:31.2017}],
+    loans: makeLoans({
+      personal:{max:"2,000,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"رسوم", insurance:"لا غالباً", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"2,500,000 ج", duration:"حتى 20 سنة", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","كشف حساب 6 أشهر"]},
+      car:{max:"900,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر","بطاقة رقم قومي"]},
+      durables:{max:"120,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"40,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"3,000,000 ج", duration:"حتى 8 سنوات", interest:"حسب المشروع", fees:"متغيرة", insurance:"حسب النشاط", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+  {
+    name:"بنك قناة السويس",
+    website:"https://www.scbank.com.eg",
+    phone:"16010",
+    branches:[{name:"فرع الإسكندرية",lat:31.2001,lng:29.9187},{name:"فرع بورسعيد",lat:31.2653,lng:32.3019}],
+    loans: makeLoans({
+      personal:{max:"500,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا غالباً", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"1,500,000 ج", duration:"حتى 15 سنة", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","بطاقة رقم قومي"]},
+      car:{max:"400,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      durables:{max:"80,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"20,000 ج", duration:"حتى 2-3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"1,200,000 ج", duration:"حتى 7 سنوات", interest:"تقديري", fees:"متغيرة", insurance:"حسب النشاط", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+  {
+    name:"بنك الكويت الوطني مصر (NBK)",
+    website:"https://www.nbk.com.eg",
+    phone:"16227",
+    branches:[{name:"فرع وسط البلد",lat:30.0626,lng:31.2497},{name:"فرع مدينة نصر",lat:30.0668,lng:31.3061}],
+    loans: makeLoans({
+      personal:{max:"1,000,000 ج", duration:"حتى 5 سنوات", interest:"تقديري", fees:"قليلة", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"1,800,000 ج", duration:"حتى 15-20 سنة", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","كشف حساب"]},
+      car:{max:"700,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      durables:{max:"80,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"30,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"1,500,000 ج", duration:"حتى 8 سنوات", interest:"حسب التقييم", fees:"متغيرة", insurance:"حسب المشروع", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+  {
+    name:"بنك فيصل الإسلامي",
+    website:"https://www.faisalbank.com.eg",
+    phone:"16015",
+    branches:[{name:"فرع وسط البلد",lat:30.0626,lng:31.2497},{name:"فرع مدينة نصر",lat:30.0668,lng:31.3061}],
+    loans: makeLoans({
+      personal:{max:"1,000,000 ج", duration:"حتى 5 سنوات", interest:"مرابحة - حسب الشروط", fees:"رسوم إدارية", insurance:"تأمين تكافلي اختياري", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["بطاقة رقم قومي","كشف حساب 3 أشهر"]},
+      mortgage:{max:"1,800,000 ج", duration:"حتى 20 سنة", interest:"مرابحة/إجارة", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","بطاقة رقم قومي"]},
+      car:{max:"700,000 ج", duration:"حتى 6 سنوات", interest:"تمويل إسلامي", fees:"قليلة", insurance:"حسب النوع", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      durables:{max:"70,000 ج", duration:"حتى 3 سنوات", interest:"تمويل إسلامي", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"25,000 ج", duration:"حتى 2-3 سنوات", interest:"تمويل إسلامي", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"1,200,000 ج", duration:"حتى 8 سنوات", interest:"حسب الاتفاق", fees:"متغيرة", insurance:"حسب العقد", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  },
+  {
+    name:"بنك التعمير والإسكان",
+    website:"https://www.hdb-egy.com",
+    phone:"16003",
+    branches:[{name:"فرع وسط البلد",lat:30.0626,lng:31.2497},{name:"فرع المهندسين",lat:30.0490,lng:31.2017}],
+    loans: makeLoans({
+      personal:{max:"1,000,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"اختياري", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي","كشف حساب 6 أشهر"]},
+      mortgage:{max:"3,000,000 ج", duration:"حتى 20 سنة", interest:"منافس", fees:"متغيرة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عقد ملكية","كشف حساب 6 أشهر"]},
+      car:{max:"800,000 ج", duration:"حتى 6 سنوات", interest:"تقديري", fees:"قليلة", insurance:"نعم", repayOthers:"نعم", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      durables:{max:"100,000 ج", duration:"حتى 4 سنوات", interest:"تقديري", fees:"قليلة", insurance:"لا", repayOthers:"لا", waiveAccountOpening:"لا", docs:["عرض سعر"]},
+      scooter:{max:"35,000 ج", duration:"حتى 3 سنوات", interest:"تقديري", fees:"قليلة", insurance:"حسب المنتج", repayOthers:"لا", waiveAccountOpening:"لا", docs:["بطاقة رقم قومي"]},
+      business:{max:"2,500,000 ج", duration:"حتى 12 سنة", interest:"حسب المشروع", fees:"متغيرة", insurance:"حسب العقد", repayOthers:"نعم", waiveAccountOpening:"أحياناً", docs:["سجل تجاري","قوائم مالية"]}
+    })
+  }
+);
+
+/* ===== دوال مساعدة ===== */
+function makeLoans(obj){
+  // تنسيق موحد لأنواع القروض الستة
+  return [
+    { type:"قرض شخصي", maxAmount: obj.personal.max, duration: obj.personal.duration, interest: obj.personal.interest, fees: obj.personal.fees, insurance: obj.personal.insurance, repayOthers: obj.personal.repayOthers, waiveAccountOpening: obj.personal.waiveAccountOpening, documents: obj.personal.docs },
+    { type:"التمويل العقاري", maxAmount: obj.mortgage.max, duration: obj.mortgage.duration, interest: obj.mortgage.interest, fees: obj.mortgage.fees, insurance: obj.mortgage.insurance, repayOthers: obj.mortgage.repayOthers, waiveAccountOpening: obj.mortgage.waiveAccountOpening, documents: obj.mortgage.docs },
+    { type:"قرض السيارة", maxAmount: obj.car.max, duration: obj.car.duration, interest: obj.car.interest, fees: obj.car.fees, insurance: obj.car.insurance, repayOthers: obj.car.repayOthers, waiveAccountOpening: obj.car.waiveAccountOpening, documents: obj.car.docs },
+    { type:"قرض السلع المعمرة", maxAmount: obj.durables.max, duration: obj.durables.duration, interest: obj.durables.interest, fees: obj.durables.fees, insurance: obj.durables.insurance, repayOthers: obj.durables.repayOthers, waiveAccountOpening: obj.durables.waiveAccountOpening, documents: obj.durables.docs },
+    { type:"قرض تمويل سكوتر", maxAmount: obj.scooter.max, duration: obj.scooter.duration, interest: obj.scooter.interest, fees: obj.scooter.fees, insurance: obj.scooter.insurance, repayOthers: obj.scooter.repayOthers, waiveAccountOpening: obj.scooter.waiveAccountOpening, documents: obj.scooter.docs },
+    { type:"القروض التجارية للأفراد", maxAmount: obj.business.max, duration: obj.business.duration, interest: obj.business.interest, fees: obj.business.fees, insurance: obj.business.insurance, repayOthers: obj.business.repayOthers, waiveAccountOpening: obj.business.waiveAccountOpening, documents: obj.business.docs }
+  ];
+}
+
+function getDistance(lat1,lng1,lat2,lng2){
+  const R=6371; const dLat=(lat2-lat1)*Math.PI/180; const dLng=(lng2-lng1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
+  const c=2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  return R*c;
+}
+
+/* ===== واجهة المستخدم والخرائط ===== */
+const banksContainer = document.getElementById('banksContainer');
+const loanArea = document.getElementById('loanArea');
+const mapDiv = document.getElementById('map');
+
+let mapInstance = null;
+let markers = [];
+
+function clearMap(){ if(markers.length){ markers.forEach(m=>m.remove()); markers=[]; } if(mapInstance){ /* keep map */ } }
+
+function displayBanks(list){
+  mapDiv.style.display='none';
+  loanArea.style.display='none';
+  banksContainer.style.display='flex';
+  banksContainer.innerHTML='';
+  list.forEach((bank, idx) => {
+    const card = document.createElement('div'); card.className='bank-card';
+    card.innerHTML = `<h3>${bank.name}</h3>
+      <div class="meta">🌐 <a href="${bank.website}" target="_blank">${bank.website}</a></div>
+      <div class="meta">📞 ${bank.phone}</div>
+      <div class="actions">
+        <button class="show-loans" data-idx="${idx}">عرض القروض</button>
+        <button class="show-map secondary" data-idx="${idx}">أقرب فرع لي</button>
+      </div>
+      <div class="branch-info" id="branch-info-${idx}"></div>`;
+    banksContainer.appendChild(card);
+  });
+
+  document.querySelectorAll('.show-loans').forEach(btn=>{
+    btn.addEventListener('click', ()=> showLoans(banks[parseInt(btn.dataset.idx)]));
+  });
+  document.querySelectorAll('.show-map').forEach(btn=>{
+    btn.addEventListener('click', ()=> showMapForBank(banks[parseInt(btn.dataset.idx)], document.getElementById(`branch-info-${btn.dataset.idx}`)));
+  });
+}
+
+function showLoans(bank){
+  banksContainer.style.display='none';
+  mapDiv.style.display='none';
+  loanArea.style.display='block';
+  loanArea.innerHTML = `<h2 style="text-align:center">${bank.name}</h2>`;
+  bank.loans.forEach(loan=>{
+    const lc = document.createElement('div'); lc.className='loan-card';
+    lc.innerHTML = `<h4>${loan.type}</h4>
+      <p><strong>أقصى قيمة:</strong> ${loan.maxAmount}</p>
+      <p><strong>أطول مدة:</strong> ${loan.duration}</p>
+      <p><strong>سعر العائد (تقريبي):</strong> ${loan.interest}</p>
+      <p><strong>مصاريف إدارية:</strong> ${loan.fees}</p>
+      <p><strong>التأمين:</strong> ${loan.insurance}</p>
+      <p><strong>إمكانية سداد مديونيات أخرى:</strong> ${loan.repayOthers}</p>
+      <p><strong>إعفاء من مصاريف فتح الحساب:</strong> ${loan.waiveAccountOpening}</p>
+      <p><strong>المستندات المطلوبة:</strong></p>
+      <ul>${loan.documents.map(d=>`<li>${d}</li>`).join('')}</ul>`;
+    loanArea.appendChild(lc);
+  });
+  const back = document.createElement('button'); back.className='back-btn'; back.textContent='⬅ العودة لقائمة البنوك';
+  back.addEventListener('click', ()=> displayBanks(banks));
+  loanArea.appendChild(back);
+}
+
+function showMapForBank(bank, infoDiv){
+  banksContainer.style.display='flex'; // keep list visible
+  loanArea.style.display='none';
+  mapDiv.style.display='block';
+  infoDiv.textContent = 'جارٍ تحديد أقرب فرع...';
+  clearMap();
+
+  if(!navigator.geolocation){
+    infoDiv.textContent = 'المتصفح لا يدعم تحديد الموقع.';
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(pos=>{
+    const userLat = pos.coords.latitude;
+    const userLng = pos.coords.longitude;
+
+    // init map if not
+    if(!mapInstance){
+      mapInstance = L.map('map').setView([userLat, userLng], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© OpenStreetMap' }).addTo(mapInstance);
+    } else {
+      mapInstance.setView([userLat, userLng], 12);
+    }
+
+    clearMap();
+    // user marker
+    const userMarker = L.marker([userLat, userLng]).addTo(mapInstance).bindPopup('أنت هنا').openPopup();
+    markers.push(userMarker);
+
+    // find nearest branch
+    let nearest = null; let minDist = Infinity;
+    bank.branches.forEach(branch=>{
+      const d = getDistance(userLat, userLng, branch.lat, branch.lng);
+      if(d < minDist){ minDist = d; nearest = branch; }
+      const m = L.marker([branch.lat, branch.lng]).addTo(mapInstance).bindPopup(`${branch.name}`);
+      markers.push(m);
+    });
+
+    if(nearest){
+      infoDiv.innerHTML = `أقرب فرع: <strong>${nearest.name}</strong> — على بعد ${minDist.toFixed(2)} كم`;
+      const bounds = L.latLngBounds([[userLat, userLng], [nearest.lat, nearest.lng]]);
+      mapInstance.fitBounds(bounds.pad(0.5));
+    } else {
+      infoDiv.textContent = 'لا توجد فروع معرفة لهذا البنك.';
+    }
+
+  }, err=>{
+    if(err.code === 1) infoDiv.textContent = 'تم حظر إذن الموقع. فعّل مشاركة الموقع وحاول مجدداً.';
+    else infoDiv.textContent = 'تعذر الحصول على الموقع.';
+  }, {enableHighAccuracy:true, timeout:10000});
+}
+
+/* ===== بحث وفلتر ===== */
+const searchInput = document.getElementById('searchInput');
+const filterSelect = document.getElementById('filterSelect');
+
+function applySearchFilter(){
+  const term = searchInput.value.trim().toLowerCase();
+  const filter = filterSelect.value;
+  let filtered = banks.filter(b => {
+    const nameMatch = b.name.toLowerCase().includes(term);
+    const loanMatch = b.loans.some(l => l.type.toLowerCase().includes(term) || (l.maxAmount && l.maxAmount.toLowerCase().includes(term)));
+    const filterMatch = !filter || b.loans.some(l=> l.type === filter);
+    return (nameMatch || loanMatch) && filterMatch;
+  });
+  displayBanks(filtered);
+}
+
+searchInput.addEventListener('input', applySearchFilter);
+filterSelect.addEventListener('change', applySearchFilter);
+
+/* ===== بدء العمل ===== */
+displayBanks(banks);
+
+</script>
+</body>
+</html>
